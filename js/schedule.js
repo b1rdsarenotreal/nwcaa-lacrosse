@@ -7,17 +7,20 @@
 //   and UAA), at most `confMatches` (10). It fills the last weeks of the
 //   season, one game a week on the conference's weekend day, with a midweek
 //   game in some weeks when the rounds don't fit.
-// - Non-conference games are mostly on Saturdays and Sundays, with some
+// - Three-team tournaments (the owner's ask, Dec. 2026): on
+//   `tourneyWeekends` (2) weekends before conference play every team plays
+//   a round robin at one school's field, Friday to Sunday (`drawPods`).
+// - Other non-conference games are mostly on Saturdays and Sundays, with some
 //   Tuesday and Wednesday games, against nearby teams of a similar level
 //   from other conferences, up to `maxMatches` (16 men's, 17 women's). At
 //   most two games a week, never on back-to-back days.
 // When `prev` (last season) is given, conference opponents who met once last
 // year swap home and away.
 
-import { isIndependent } from './standings.js?v=20261214161911';
-import { cityPoint, miles } from './geo.js?v=20261214161911';
-import { rng, shuffle, hashStr } from './util.js?v=20261214161911';
-import { spreadConfHomes } from './homeaway.js?v=20261214161911';
+import { isIndependent } from './standings.js?v=20261214173312';
+import { cityPoint, miles } from './geo.js?v=20261214173312';
+import { rng, shuffle, hashStr } from './util.js?v=20261214173312';
+import { spreadConfHomes } from './homeaway.js?v=20261214173312';
 
 export const DEFAULT_REG_WEEKS = 13;
 export const DEFAULT_TOURNEY_WEEKS = 0; // kept for older code paths
@@ -25,6 +28,7 @@ export const PER_WEEK = 2; // conference games a week at most (midweek and weeke
 export const DEFAULT_CONF_MATCHES = 10; // most conference games a team plays
 export const DEFAULT_MAX_MATCHES = 17;  // most regular-season games (women's; men's 16)
 export const MAX_CONF_WEEKS = 12;
+export const DEFAULT_TOURNEY_WEEKENDS = 2; // three-team tournament weekends before conference play
 
 // A conference this small plays a double round robin: everyone twice, once
 // at home and once away.
@@ -373,11 +377,49 @@ function drawSchedule(season, seed, prev) {
   const pts = Object.fromEntries(names.map(n => [n, cityPoint(teams[n].city)]));
   const dist = (a, b) => (pts[a] && pts[b] ? miles(pts[a], pts[b]) : 900);
 
+  // ---- three-team tournaments (the owner's ask, Dec. 2026): on
+  // `settings.tourneyWeekends` (2 by default; 0 for none) weekends before
+  // conference play, every team plays a round robin at one school's field,
+  // Friday to Sunday. Each event takes a team from each third of the league
+  // by rating (so everyone's schedule gets a strong, a middle and a weaker
+  // opponent), never two from one conference, nearby where it can; a league
+  // that doesn't split into threes has one or two four-team events. ----
+  const tourneyGames = Object.fromEntries(names.map(n => [n, 0]));
+  const TW = st.tourneyWeekends ?? DEFAULT_TOURNEY_WEEKENDS;
+  if (TW > 0 && names.length >= 3) {
+    const openWeeks = [];
+    for (let w = 2; w <= REG; w++) if (names.every(t => ![...busy[t]].some(x => Math.floor(x / 7) === w))) openWeeks.push(w); // week 1 opens on a Saturday
+    const pick = openWeeks.length <= TW ? openWeeks : Array.from({ length: TW }, (_, k) => openWeeks[Math.round((k * (openWeeks.length - 1)) / Math.max(1, TW - 1))]);
+    const lvl = t => (teams[t].off ?? 65) * 0.4 + (teams[t].pit ?? 65) * 0.3 + (teams[t].def ?? 65) * 0.3;
+    const hostedEvents = Object.fromEntries(names.map(n => [n, 0]));
+    const sameConf = (a, b) => !isIndependent(teams[a].conference) && teams[a].conference === teams[b].conference;
+    let ev = 0;
+    for (const week of [...new Set(pick)]) {
+      const sizes = Array(Math.floor(names.length / 3)).fill(3);
+      for (let k = 0; k < names.length % 3; k++) sizes[k % sizes.length]++;
+      const pods = drawPods(names, sizes, lvl, (a, b) => dist(a, b) + (sameConf(a, b) ? 1e6 : 0) + (met.has(key(a, b)) ? 4000 : 0), r);
+      for (const pod of pods) {
+        const host = [...pod].sort((x, y) => hostedEvents[x] - hostedEvents[y] || homeCount[x] - homeCount[y] || r() - 0.5)[0];
+        hostedEvents[host]++;
+        const id = `t${season.year}-${++ev}`, label = `${host} Classic`;
+        const others = pod.filter(t => t !== host);
+        const rounds = pod.length === 3
+          ? [['Fri', [[others[0], others[1]]]], ['Sat', [[host, others[0]]]], ['Sun', [[host, others[1]]]]]
+          : [['Fri', [[host, others[0]], [others[1], others[2]]]], ['Sat', [[host, others[1]], [others[0], others[2]]]], ['Sun', [[host, others[2]], [others[0], others[1]]]]];
+        rounds.forEach(([day, pairs]) => pairs.forEach(([a, b], m) => {
+          if (a === host) add(week, day, host, b, { tourney: id, label, order: DAY_ORDER[day] + m * 0.01 });
+          else { const [h, aw] = r() < 0.5 ? [a, b] : [b, a]; add(week, day, h, aw, { neutral: true, site: host, tourney: id, label, order: DAY_ORDER[day] + m * 0.01 }); }
+          tourneyGames[a]++; tourneyGames[b]++;
+        }));
+      }
+    }
+  }
+
   // ---- non-conference games: each team's games left under the cap, spread
   // over the weeks (fewer in conference weeks), mostly weekends ----
   const need = {};
   for (const t of names) {
-    const budget = Math.max(0, cap - confGames[t]);
+    const budget = Math.max(0, cap - confGames[t] - tourneyGames[t]);
     const weeks = [];
     for (let w = 1; w <= REG; w++) {
       const busyDays = [...busy[t]].filter(a => Math.floor(a / 7) === w).length;
@@ -424,6 +466,55 @@ function drawSchedule(season, seed, prev) {
   return games;
 }
 
+// Teams into events of the given sizes: each event takes one team from each
+// band of the league by rating (the strongest third, the middle, the rest;
+// a fourth from anywhere), the cheapest by `cost` (distance, conference
+// rivals, teams that already met), the best of several draws.
+function drawPods(names, sizes, lvl, cost, r) {
+  const sorted = [...names].sort((a, b) => lvl(b) - lvl(a));
+  const n3 = Math.floor(names.length / 3);
+  const bands = [sorted.slice(0, n3), sorted.slice(n3, 2 * n3), sorted.slice(2 * n3)];
+  let best = null, bc = Infinity;
+  for (let tries = 0; tries < 30; tries++) {
+    const left = bands.map(b => shuffle(b, r));
+    const pods = [];
+    let c = 0;
+    for (const size of shuffle(sizes, r)) {
+      const pod = [left[0].pop()];
+      for (const band of [1, 2]) {
+        let bi = -1, bv = Infinity;
+        left[band].forEach((t, i) => { const v = pod.reduce((x, p) => x + cost(p, t), 0) + r() * 300; if (v < bv) { bv = v; bi = i; } });
+        if (bi >= 0) { pod.push(left[band].splice(bi, 1)[0]); c += bv; }
+      }
+      pods.push(pod);
+    }
+    // The fourth teams (the band that's longer): to the events they fit best.
+    const extra = left[2];
+    for (const pod of pods.filter((_, i) => i >= 0)) {
+      if (pod.length >= sizes[pods.indexOf(pod)] || !extra.length) continue;
+      let bi = 0, bv = Infinity;
+      extra.forEach((t, i) => { const v = pod.reduce((x, p) => x + cost(p, t), 0); if (v < bv) { bv = v; bi = i; } });
+      pod.push(extra.splice(bi, 1)[0]); c += bv;
+    }
+    for (const t of extra) pods[pods.length - 1].push(t); // never happens; a guard
+    if (c < bc) { bc = c; best = pods; }
+  }
+  // Then trade teams of the same band between events while that shortens the
+  // trips (and keeps rivals apart).
+  const podCost = pod => { let c = 0; for (let i = 0; i < pod.length; i++) for (let j = i + 1; j < pod.length; j++) c += cost(pod[i], pod[j]); return c; };
+  const bandOf = t => (bands[0].includes(t) ? 0 : bands[1].includes(t) ? 1 : 2);
+  for (let it = 0; it < 4000; it++) {
+    const p = best[Math.floor(r() * best.length)], q = best[Math.floor(r() * best.length)];
+    if (p === q) continue;
+    const i = Math.floor(r() * p.length), j = q.findIndex(t => bandOf(t) === bandOf(p[i]));
+    if (j < 0) continue;
+    const before = podCost(p) + podCost(q);
+    [p[i], q[j]] = [q[j], p[i]];
+    if (podCost(p) + podCost(q) > before) [p[i], q[j]] = [q[j], p[i]];
+  }
+  return best;
+}
+
 // Swap the dates of two non-conference games (four different teams) when
 // afterwards no team plays twice in a day or on back-to-back days, and no
 // team has more than two games in a week.
@@ -435,7 +526,7 @@ function mixNonConfDates(games, r) {
     (days[t] ||= new Set()).add(abs(g));
     nonConf[at(t, g.week)] = (nonConf[at(t, g.week)] || 0) + 1;
   }
-  const pool = games.filter(g => g.type === 'regular' && !g.confGame);
+  const pool = games.filter(g => g.type === 'regular' && !g.confGame && !g.tourney); // tournaments stay together
   const fits = (t, from, to, wFrom, wTo) => {
     const set = days[t];
     for (const k of [-1, 0, 1]) if (to + k !== from && set.has(to + k)) return false;

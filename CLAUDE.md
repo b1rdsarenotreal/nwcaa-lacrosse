@@ -65,6 +65,16 @@ here aren't ported there, or theirs here, unless the owner asks.
   fills the last weeks, one weekend game a week plus midweek games when the
   rounds don't fit. Non-conference games mostly Saturday, some Tue/Wed, at
   most two a week, never back to back; cap `maxMatches` (men's 16, women's 17).
+- Three-team tournaments (the owner's ask, Dec. 2026): on
+  `settings.tourneyWeekends` (2 by default, Settings: 0 to 3) weekends
+  before conference play (never week 1, which opens on a Saturday), every
+  team plays a round robin at one school's field, Friday to Sunday
+  (`g.tourney`, `g.site` the host, the other teams' game neutral). Each
+  event takes a team from each third of the league by rating, never two
+  from one conference, nearby where it can (`drawPods`); a league that
+  doesn't split into threes has one or two four-team events. The schedule
+  page shows each event's table (`tourneyStandings`). Tournament games are
+  the only back-to-back days allowed, and `mixNonConfDates` leaves them be.
 - Non-conference dates are mixed (`mixNonConfDates`, the owner's ask,
   Nov. 2026): games are placed week by week, pairing similar teams, so a
   top team's best opponents would come in a row; random date swaps between

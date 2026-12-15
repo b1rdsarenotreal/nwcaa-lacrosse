@@ -14,10 +14,10 @@
 // Delaware State 48; Florida State 45 and Minnesota Duluth 42 are new programs
 // (neither has varsity women's lacrosse in real life; the owner's list).
 
-import { DEFAULT_LOGOS } from './logo-import.js?v=20261214161911';
-import { foundingChanges, playsHere } from './founding.js?v=20261214161911';
+import { DEFAULT_LOGOS } from './logo-import.js?v=20261214173312';
+import { foundingChanges, playsHere } from './founding.js?v=20261214173312';
 // For the tests: the same module instance the app uses.
-export { setFounding } from './founding.js?v=20261214161911';
+export { setFounding } from './founding.js?v=20261214173312';
 
 export const START_YEAR = 2030;
 

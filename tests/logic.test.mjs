@@ -107,9 +107,9 @@ for (const side of ['women']) check(`${side}'s schedule: weekends and midweek, c
   for (const x of g) for (const t of [x.home, x.away]) (byTeam[t] ||= []).push(x);
   for (const [t, list] of Object.entries(byTeam)) {
     list.sort((a, b) => absDay(a) - absDay(b));
-    for (let i = 1; i < list.length; i++) assert.ok(absDay(list[i]) - absDay(list[i - 1]) > 1, `${t}: back to back`);
+    for (let i = 1; i < list.length; i++) assert.ok(absDay(list[i]) - absDay(list[i - 1]) > 1 || (list[i].tourney && list[i].tourney === list[i - 1].tourney), `${t}: back to back (only inside a tournament)`);
     const perWeek = {}; for (const x of list) perWeek[x.week] = (perWeek[x.week] || 0) + 1;
-    assert.ok(Math.max(...Object.values(perWeek)) <= 2, `${t}: at most two games a week`);
+    assert.ok(Math.max(...Object.values(perWeek)) <= (s.settings.tourneyWeekends === 0 ? 2 : 3), `${t}: at most two games a week (three in a four-team tournament)`);
   }
   const satShare = g.filter(x => x.day === 'Sat').length / g.length;
   assert.ok(satShare > 0.45, 'mostly Saturdays');
@@ -135,6 +135,32 @@ for (const side of ['women']) check(`${side}'s schedule: weekends and midweek, c
     assert.ok(!conf.Utah, 'Utah has no conference games');
   }
   assert.ok(g.every(x => x.confGame || s.teams[x.home].conference !== s.teams[x.away].conference));
+  // Three-team tournaments (the owner's ask, Dec. 2026): two weekends before
+  // conference play, every team in one each, a team from each third of the
+  // league by rating, never conference rivals, Friday to Sunday at the host's field.
+  const ev = {};
+  for (const x of g.filter(x => x.tourney)) (ev[x.tourney] ||= []).push(x);
+  const weeks = [...new Set(Object.values(ev).map(gs => gs[0].week))];
+  assert.equal(weeks.length, 2);
+  for (const w of weeks) {
+    const inEv = Object.values(ev).filter(gs => gs[0].week === w).flatMap(gs => [...new Set(gs.flatMap(x => [x.home, x.away]))]);
+    assert.equal(inEv.length, Object.keys(s.teams).length, `week ${w}: every team plays in one event`);
+    assert.ok(g.filter(x => x.week === w).every(x => x.tourney), 'nothing else that weekend');
+    assert.ok(!g.some(x => x.confGame && x.week <= w), 'before conference play');
+  }
+  const lvl = t => ovr(s.teams[t]);
+  const ranked = Object.keys(s.teams).sort((a, b) => lvl(b) - lvl(a)), band = t => Math.min(2, Math.floor(ranked.indexOf(t) / Math.floor(ranked.length / 3)));
+  for (const gs of Object.values(ev)) {
+    const pod = [...new Set(gs.flatMap(x => [x.home, x.away]))];
+    assert.equal(pod.length, 3); assert.equal(gs.length, 3);
+    assert.deepEqual(pod.map(band).sort(), [0, 1, 2], 'one team from each third');
+    assert.equal(new Set(pod.map(t => s.teams[t].conference)).size, 3, 'no conference rivals');
+    assert.deepEqual(gs.map(x => x.day).sort(), ['Fri', 'Sat', 'Sun']);
+    const host = gs.find(x => !x.neutral).home;
+    assert.ok(gs.every(x => (x.neutral ? x.site === host : x.home === host)), 'all at the host\'s field');
+  }
+  const L0 = newLeague({ side }); L0.seasons[L0.currentYear].settings.tourneyWeekends = 0; rebuildSchedule(currentSeason(L0), null);
+  assert.ok(!reg(currentSeason(L0)).some(x => x.tourney), 'the setting turns them off');
 });
 
 check('conference schedules are fair at every size', () => {
